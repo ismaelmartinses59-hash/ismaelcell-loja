@@ -453,6 +453,11 @@ export function FinanceAiModal({ open, onClose }: { open: boolean; onClose: () =
                     onClick={() => setSelectedFinanceWeek("previous")}
                   >Semana passada</button>
                 </div>
+                <p className="mb-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+                  {selectedFinanceWeek === "current"
+                    ? "Este resumo mostra os movimentos da semana atual. Só o saldo operacional que sobrou da semana passada é carregado; os demais valores anteriores ficam no histórico."
+                    : "Este resumo mostra somente os movimentos registrados na semana passada. Os saldos atuais do Caixa e da operação não representam o fechamento daquele período."}
+                </p>
                 <div className="mb-3 flex justify-end">
                   <Button
                     type="button"
@@ -539,30 +544,24 @@ export function FinanceAiModal({ open, onClose }: { open: boolean; onClose: () =
                 {data.movimentoSemana.aberturaRealNoPeriodo && (
                   <div className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3" data-testid="card-saldos-atuais-pos-abertura">
                     <p className="mb-2 font-semibold text-emerald-950">Saldos atuais após a abertura</p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <p className="text-xs text-emerald-800">Saldo disponível da operação</p>
-                        <p data-testid="text-alocacao-operacao-semana" className="text-lg font-extrabold text-emerald-950">{fmt(data.movimentoSemana.saldoOperacionalDisponivel)}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-blue-800">Reserva protegida acumulada</p>
-                        <p data-testid="text-reserva-protegida" className="text-lg font-extrabold text-blue-950">{fmt(summary.reserva)}</p>
-                      </div>
+                    <div>
+                      <p className="text-xs text-emerald-800">Saldo da operação, incluindo o valor carregado</p>
+                      <p data-testid="text-alocacao-operacao-semana" className="text-lg font-extrabold text-emerald-950">{fmt(data.movimentoSemana.saldoOperacionalDisponivel)}</p>
                     </div>
                     <p className="mt-2 rounded-lg bg-white/70 p-2 text-[11px] leading-relaxed text-emerald-950">
                       Saldo da operação após as movimentações desta semana: {fmt(data.movimentoSemana.saldoCarryInSemana)} + {fmt(entradasRateadasSemana)} em entradas − {fmt(saidasRateadasSemana)} em saídas = {fmt(data.movimentoSemana.saldoOperacionalDisponivel)}.
                     </p>
-                    {!financialNotesHidden && <p className="mt-2 text-[11px] text-emerald-800">Este é o saldo da operação após o saldo anterior, as entradas e as saídas da semana. A projeção 60/40 permanece separada; a reserva só recebe valor se houver resultado elegível positivo.</p>}
+                    {!financialNotesHidden && <p className="mt-2 text-[11px] text-emerald-800">Este total inclui somente o saldo operacional trazido da semana passada e os movimentos desta semana. A proteção acumulada fica separada; a projeção 60/40 só entra na reserva se a semana fechar positiva.</p>}
                   </div>
                 )}
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <div className="rounded-xl border border-violet-100 bg-violet-50 p-3">
-                    <p className="flex items-center gap-1 text-xs text-violet-700"><LockKeyhole className="h-3.5 w-3.5" /> Projeção de proteção da semana · {percentualProtecaoExibido}%</p>
+                    <p className="flex items-center gap-1 text-xs text-violet-700"><LockKeyhole className="h-3.5 w-3.5" /> Proteção projetada nesta semana · {percentualProtecaoExibido}%</p>
                     <p data-testid="text-protecao-calculada-semana" className="mt-1 font-bold text-violet-900">{fmt(protecaoRateadaSemana)}</p>
                     {!financialNotesHidden && <p className="text-[11px] text-violet-700">{!summary.protecaoAtiva ? "Proteção desativada; nenhum valor é destinado à reserva." : "Recalculada a cada lançamento: todas as entradas e saídas em dinheiro/PIX, inclusive Peças e segunda, primeiro compensam o déficit anterior. O 60/40 é apenas uma projeção e só entra na reserva se a semana fechar positiva."}</p>}
                   </div>
                   <div className={`rounded-xl border p-3 ${liquidoRateadoSemana < 0 ? "border-rose-100 bg-rose-50" : "border-emerald-100 bg-emerald-50"}`}>
-                    <p className={`flex items-center gap-1 text-xs ${liquidoRateadoSemana < 0 ? "text-rose-700" : "text-emerald-700"}`}><Wallet className="h-3.5 w-3.5" /> Saldo operacional após movimentos</p>
+                    <p className={`flex items-center gap-1 text-xs ${liquidoRateadoSemana < 0 ? "text-rose-700" : "text-emerald-700"}`}><Wallet className="h-3.5 w-3.5" /> Saldo da operação com os movimentos desta semana</p>
                     <p data-testid="text-saldo-operacional-semana" className={`mt-1 font-bold ${liquidoRateadoSemana < 0 ? "text-rose-900" : "text-emerald-900"}`}>{fmt(liquidoRateadoSemana)}</p>
                     {!financialNotesHidden && <p className={`text-[11px] ${liquidoRateadoSemana < 0 ? "text-rose-700" : "text-emerald-700"}`}>{fmt(data.movimentoSemana.saldoCarryInSemana)} de saldo anterior + {fmt(entradasRateadasSemana)} em entradas − {fmt(saidasRateadasSemana)} em saídas.{data.movimentoSemana.marcoCorrecaoOperacional ? " Saídas anteriores ao marco já estão incorporadas no saldo inicial; novas saídas continuam sendo descontadas." : ""}</p>}
                   </div>
@@ -595,8 +594,9 @@ export function FinanceAiModal({ open, onClose }: { open: boolean; onClose: () =
                 <p data-testid="text-lancamentos-sem-forma-semana" className="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                   Lançamentos com forma de pagamento não informada, excluídos do cálculo: entradas {fmt(data.movimentoSemana.entradasSemForma)} e saídas {fmt(data.movimentoSemana.saidasSemForma)}. O app não presume que sejam dinheiro ou PIX.
                 </p>
-                <div className="mt-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700" aria-label="Caixa atual e margem para pedidos">
-                  <h3 className="font-bold text-slate-800">Caixa atual e margem para pedidos</h3>
+                <div className="mt-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700" aria-label="Saldo atual do Caixa e margem para pedidos">
+                  <h3 className="font-bold text-slate-800">Saldo atual do Caixa · separado da semana</h3>
+                  <p className="mt-1 text-[11px] text-slate-500">Este é o saldo registrado agora, não o total que entrou ou saiu nesta semana.</p>
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <div>
                       <p>Caixa + PIX registrado agora</p>
@@ -618,7 +618,7 @@ export function FinanceAiModal({ open, onClose }: { open: boolean; onClose: () =
               </section>
 
               </div>
-              {!financialNotesHidden && <>
+              {selectedFinanceWeek === "current" && !financialNotesHidden && <>
               <section className="rounded-xl border border-blue-100 bg-blue-50/60 p-3 text-sm" aria-label="Reserva gradual">
                 <h3 className="flex items-center gap-2 font-bold text-blue-900"><LockKeyhole className="h-4 w-4" /> Reserva sem teto</h3>
                 <p className="mt-1 text-slate-700">
@@ -761,6 +761,7 @@ export function FinanceAiModal({ open, onClose }: { open: boolean; onClose: () =
                 ))}
               </section>
 
+              {selectedFinanceWeek === "current" && <>
               <section id="conversa-financeira" className="scroll-mt-20 space-y-3" aria-label="Conversa com assistente financeiro">
                 <h3 className="flex items-center gap-2 font-bold text-slate-800"><MessageCircle className="h-4 w-4" /> Pergunte sobre suas finanças</h3>
                 <p className="text-xs text-slate-500">As respostas ficam escritas na conversa. A leitura em voz alta é opcional.</p>
@@ -851,6 +852,7 @@ export function FinanceAiModal({ open, onClose }: { open: boolean; onClose: () =
                 {data.avisos.map((notice, i) => <p key={i}>{notice}</p>)}
                 <p className="mt-2">Atualizado em {new Date(data.atualizadoEm).toLocaleString("pt-BR")}. Nenhuma sugestão altera seu Caixa automaticamente.</p>
               </div>}
+              </>}
             </>
           )}
         </div>
