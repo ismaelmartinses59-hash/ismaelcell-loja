@@ -641,7 +641,9 @@ export function CaixaModal({ open, onClose }: CaixaModalProps) {
   };
 
   const onDelete = (m: CaixaMovimento) => {
-    const msg = `Excluir esta ${m.tipo === "entrada" ? "entrada" : "saída"} de ${formatMoney(parseMoney(m.valor))}?${m.vendaId ? "\n\nO estoque da peça será devolvido e a venda removida." : ""}`;
+    const msg = m.vendaId
+      ? `Excluir esta venda de ${formatMoney(parseMoney(m.valor))}?\n\nA venda será removida do Caixa e o estoque será devolvido.`
+      : `Excluir esta ${m.tipo === "entrada" ? "entrada" : "saída"} de ${formatMoney(parseMoney(m.valor))}?`;
     if (!window.confirm(msg)) return;
     deleteCaixa.mutate(
       { id: m.id },
@@ -650,7 +652,12 @@ export function CaixaModal({ open, onClose }: CaixaModalProps) {
           toast({ title: "Movimento excluído" });
           invalidate();
         },
-        onError: () => toast({ title: "Erro ao excluir", variant: "destructive" }),
+        onError: (e) =>
+          toast({
+            title: "Erro ao excluir",
+            description: e instanceof Error ? e.message : undefined,
+            variant: "destructive",
+          }),
       },
     );
   };
