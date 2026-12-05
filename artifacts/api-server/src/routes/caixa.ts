@@ -7,6 +7,7 @@ import {
   vendasTable,
   contasReceberPagamentosTable,
   contasReceberTable,
+  contasReceberItensTable,
 } from "@workspace/db";
 import {
   normalizeForma,
@@ -484,9 +485,25 @@ router.delete("/caixa/:id", async (req, res): Promise<void> => {
 
   try {
     await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`SELECT id FROM caixa WHERE id = ${id} FOR UPDATE`,
-      );
+      const [movInicial] = await tx
+        .select({ vendaId: caixaTable.vendaId })
+        .from(caixaTable)
+        .where(eq(caixaTable.id, id));
+      if (!movInicial) throw httpError(404, "Movimento não encontrado");
+
+      if (movInicial.vendaId) {
+        // Serialize sale deletion with refund creation, then lock every payment
+        // row for this sale. A mixed-payment sale must be removed as one unit.
+        await tx.execute(sql`
+          SELECT pg_advisory_xact_lock(hashtext('caixa_reembolso'), ${movInicial.vendaId})
+        `);
+      }
+      await tx.execute(sql`SELECT id FROM caixa WHERE id = ${id} FOR UPDATE`);
+      if (movInicial.vendaId) {
+        await tx.execute(sql`
+          SELECT id FROM caixa WHERE venda_id = ${movInicial.vendaId} FOR UPDATE
+        `);
+      }
       const [mov] = await tx
         .select()
         .from(caixaTable)
@@ -495,6 +512,7 @@ router.delete("/caixa/:id", async (req, res): Promise<void> => {
       if (mov.reembolsoOrigemId) {
         throw httpError(409, "O lançamento de um reembolso não pode ser apagado.");
       }
+
       const [reembolsoVinculado] = await tx
         .select({ id: caixaTable.id })
         .from(caixaTable)
@@ -541,6 +559,64 @@ router.delete("/caixa/:id", async (req, res): Promise<void> => {
             409,
             "Lançamentos de uma venda reembolsada não podem ser apagados pelo Caixa.",
           );
+        }
+        if (vendaVinculada?.tipo === "venda") {
+          const [itemReceber] = await tx
+            .select({ id: contasReceberItensTable.id })
+            .from(contasReceberItensTable)
+            .where(eq(contasReceberItensTable.vendaId, vendaVinculada.id));
+          if (itemReceber) {
+            throw httpError(
+              409,
+              "Esta venda está no A Receber. Remova o item pela conta do cliente.",
+            );
+          }
+
+          const [saidaReembolso] = await tx
+            .select({ id: caixaTable.id })
+            .from(caixaTable)
+            .where(
+              and(
+                eq(caixaTable.vendaId, vendaVinculada.id),
+                eq(caixaTable.tipo, "saida"),
+              ),
+            );
+          if (saidaReembolso) {
+            throw httpError(409, "Uma venda reembolsada não pode ser apagada.");
+          }
+
+          const [peca] = await tx
+            .select()
+            .from(pecasTable)
+            .where(eq(pecasTable.id, vendaVinculada.pecaId));
+          if (!peca) {
+            throw httpError(
+              409,
+              "A peça desta venda não existe mais no estoque; não foi possível devolver a unidade.",
+            );
+          }
+
+          // This action removes an accidental duplicate, not a customer refund:
+          // remove the complete sale and its payment splits, and put the item
+          // and its shared-sector twin back in stock atomically.
+          await tx.delete(caixaTable).where(eq(caixaTable.vendaId, vendaVinculada.id));
+          await tx.delete(vendasTable).where(eq(vendasTable.id, vendaVinculada.id));
+          await tx
+            .update(pecasTable)
+            .set({ quantidade: sql`${pecasTable.quantidade} + 1` })
+            .where(eq(pecasTable.id, peca.id));
+          const outroSetor = peca.setor === "cliente" ? "lojista" : "cliente";
+          await tx
+            .update(pecasTable)
+            .set({ quantidade: sql`${pecasTable.quantidade} + 1` })
+            .where(
+              and(
+                eq(pecasTable.setor, outroSetor),
+                sql`LOWER(TRIM(${pecasTable.modelo})) = LOWER(TRIM(${peca.modelo}))`,
+                sql`LOWER(TRIM(${pecasTable.qualidade})) = LOWER(TRIM(${peca.qualidade}))`,
+              ),
+            );
+          return;
         }
         throw httpError(
           409,
