@@ -1,3 +1,6 @@
+import { eq, inArray, sql } from "drizzle-orm";
+import { db, pecasTable } from "@workspace/db";
+
 function normalizarIdentidade(modelo: string): string {
   return modelo
     .normalize("NFD")
@@ -30,4 +33,81 @@ export function mesmaPecaCompartilhada(
 ): boolean {
   return chaveEstoqueCompartilhado(a.modelo, a.qualidade) ===
     chaveEstoqueCompartilhado(b.modelo, b.qualidade);
+}
+
+export function calcularQuantidadeAposEntrada(
+  quantidadesExistentes: number[],
+  quantidadeRecebida: number,
+): number {
+  return Math.max(0, ...quantidadesExistentes) + Math.max(0, quantidadeRecebida);
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export async function adicionarAoEstoqueCompartilhado(
+  tx: Tx,
+  item: {
+    modelo: string;
+    qualidade: string;
+    valorCliente: string;
+    valorLojista: string;
+    valorCusto: string;
+    quantidade: number;
+  },
+): Promise<"criado" | "somado"> {
+  if (item.quantidade <= 0) return "somado";
+
+  const chave = chaveEstoqueCompartilhado(item.modelo, item.qualidade);
+  await tx.execute(sql`
+    SELECT pg_advisory_xact_lock(hashtext('peca_identidade'), hashtext(${chave}))
+  `);
+
+  const rows = await tx
+    .select()
+    .from(pecasTable)
+    .where(inArray(pecasTable.setor, ["cliente", "lojista"]))
+    .orderBy(pecasTable.id);
+  const correspondentes = rows.filter(
+    (row) => chaveEstoqueCompartilhado(row.modelo, row.qualidade) === chave,
+  );
+  const cliente = correspondentes.find((row) => row.setor === "cliente");
+  const lojista = correspondentes.find((row) => row.setor === "lojista");
+  const novaQuantidade = calcularQuantidadeAposEntrada(
+    correspondentes.map((row) => row.quantidade),
+    item.quantidade,
+  );
+
+  if (cliente) {
+    await tx
+      .update(pecasTable)
+      .set({ quantidade: novaQuantidade })
+      .where(eq(pecasTable.id, cliente.id));
+  } else {
+    await tx.insert(pecasTable).values({
+      modelo: item.modelo,
+      qualidade: item.qualidade,
+      valor: item.valorCliente,
+      valorCusto: item.valorCusto,
+      quantidade: novaQuantidade,
+      setor: "cliente",
+    });
+  }
+
+  if (lojista) {
+    await tx
+      .update(pecasTable)
+      .set({ quantidade: novaQuantidade })
+      .where(eq(pecasTable.id, lojista.id));
+  } else {
+    await tx.insert(pecasTable).values({
+      modelo: item.modelo,
+      qualidade: item.qualidade,
+      valor: item.valorLojista,
+      valorCusto: item.valorCusto,
+      quantidade: novaQuantidade,
+      setor: "lojista",
+    });
+  }
+
+  return correspondentes.length > 0 ? "somado" : "criado";
 }

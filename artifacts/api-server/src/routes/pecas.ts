@@ -5,37 +5,16 @@ import { findOrCreateConta } from "./contas-receber";
 import { LABELS, normalizeForma, taxaFor, type FormaPagamento } from "../lib/formas-pagamento.js";
 import { interpretarNota, NotaReaderError } from "../lib/nota-reader.js";
 import { ai } from "@workspace/integrations-gemini-ai";
-import { chaveEstoqueCompartilhado, mesmaPecaCompartilhada } from "./estoque-compartilhado.js";
+import {
+  adicionarAoEstoqueCompartilhado,
+  chaveEstoqueCompartilhado,
+  mesmaPecaCompartilhada,
+} from "./estoque-compartilhado.js";
 
 const router: IRouter = Router();
 
 function normalizarAliasModelo(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
-}
-
-// Cliente e Lojista têm preços separados, mas representam o mesmo estoque físico.
-async function sincronizarQuantidadesCompartilhadas(): Promise<void> {
-  await db.transaction(async (tx) => {
-    const rows = await tx.select().from(pecasTable);
-    const grupos = new Map<string, Array<(typeof rows)[number]>>();
-
-    for (const row of rows) {
-      const chave = chaveEstoqueCompartilhado(row.modelo, row.qualidade);
-      const grupo = grupos.get(chave) ?? [];
-      grupo.push(row);
-      grupos.set(chave, grupo);
-    }
-
-    for (const grupo of grupos.values()) {
-      if (!grupo.some((row) => row.setor === "cliente") || !grupo.some((row) => row.setor === "lojista")) continue;
-      const quantidadeCompartilhada = Math.min(...grupo.map((row) => row.quantidade));
-      for (const row of grupo) {
-        if (row.quantidade !== quantidadeCompartilhada) {
-          await tx.update(pecasTable).set({ quantidade: quantidadeCompartilhada }).where(eq(pecasTable.id, row.id));
-        }
-      }
-    }
-  });
 }
 
 class ImportacaoInvalida extends Error {
@@ -290,40 +269,17 @@ router.post("/pecas/importar/confirmar", async (req, res): Promise<void> => {
       let corrigidos = 0;
       let compatibilidadesExpandidas = 0;
       const modelosCompatibilidadeExpandidos = new Map<string, string>();
+      const chavesIdentidade = [...new Set(
+        normalizados.map((item) => chaveEstoqueCompartilhado(item.modelo, item.qualidade)),
+      )].sort();
+      for (const chave of chavesIdentidade) {
+        await tx.execute(sql`
+          SELECT pg_advisory_xact_lock(hashtext('peca_identidade'), hashtext(${chave}))
+        `);
+      }
       // Cada item vira um par de gêmeos (cliente + lojista). Se já existir uma
       // peça com o MESMO modelo (ignorando maiúsc./espaços) + qualidade + setor,
       // apenas SOMA a quantidade no estoque existente — não cria cópia.
-      const upsertSetor = async (
-        setor: "cliente" | "lojista",
-        valor: string,
-        n: (typeof normalizados)[number],
-      ) => {
-        const [existente] = await tx
-          .select()
-          .from(pecasTable)
-          .where(
-            and(
-              sql`lower(trim(${pecasTable.modelo})) = ${n.modelo.toLowerCase()}`,
-              sql`lower(trim(${pecasTable.qualidade})) = ${n.qualidade.toLowerCase().trim()}`,
-              eq(pecasTable.setor, setor),
-            ),
-          )
-          .orderBy(pecasTable.id) // se houver duplicatas antigas, soma sempre na mais antiga (determinístico)
-          .limit(1);
-        if (existente) {
-          // Incremento atômico (quantidade = quantidade + n) para não perder soma.
-          await tx
-            .update(pecasTable)
-            .set({ quantidade: sql`${pecasTable.quantidade} + ${n.quantidade}` })
-            .where(eq(pecasTable.id, existente.id));
-          return "somado" as const;
-        }
-        await tx.insert(pecasTable).values({
-          modelo: n.modelo, qualidade: n.qualidade, valor,
-          valorCusto: n.valorCusto, quantidade: n.quantidade, setor,
-        });
-        return "criado" as const;
-      };
       for (const n of normalizados) {
         if (n.expansaoCompatibilidadePecaId) {
           const idsPar = [
@@ -496,8 +452,14 @@ router.post("/pecas/importar/confirmar", async (req, res): Promise<void> => {
 
         // O status (novo vs. já existia) é decidido pelo lado CLIENTE; o gêmeo
         // lojista acompanha para manter os dois em sincronia.
-        const r = await upsertSetor("cliente", n.valorCliente, n);
-        await upsertSetor("lojista", n.valorLojista, n);
+        const r = await adicionarAoEstoqueCompartilhado(tx, {
+          modelo: n.modelo,
+          qualidade: n.qualidade,
+          valorCliente: n.valorCliente,
+          valorLojista: n.valorLojista,
+          valorCusto: n.valorCusto,
+          quantidade: n.quantidade,
+        });
         if (n.aliasModelo) {
           const [pecaCliente] = await tx.select().from(pecasTable).where(and(
             sql`lower(trim(${pecasTable.modelo})) = ${n.modelo.toLowerCase()}`,
@@ -566,8 +528,6 @@ router.post("/pecas/importar/confirmar", async (req, res): Promise<void> => {
 });
 
 router.get("/pecas", async (req, res): Promise<void> => {
-  // Corrige divergências antigas antes de entregar os dados às abas.
-  await sincronizarQuantidadesCompartilhadas();
   const search = req.query.search as string | undefined;
   const setor = (req.query.setor as string) || "lojista";
   const conditions = [eq(pecasTable.setor, setor)];
@@ -594,7 +554,20 @@ router.post("/pecas", async (req, res): Promise<void> => {
   }
   const setorFinal = setor === "cliente" ? "cliente" : "lojista";
   const qtd = parseInt(quantidade) || 0;
-  const peca = await db.transaction(async (tx) => {
+  const resultado = await db.transaction(async (tx) => {
+    const chave = chaveEstoqueCompartilhado(String(modelo), String(qualidade));
+    await tx.execute(sql`
+      SELECT pg_advisory_xact_lock(hashtext('peca_identidade'), hashtext(${chave}))
+    `);
+    const candidatas = await tx
+      .select({ id: pecasTable.id, modelo: pecasTable.modelo, qualidade: pecasTable.qualidade })
+      .from(pecasTable)
+      .where(eq(pecasTable.setor, setorFinal));
+    const existente = candidatas.find(
+      (peca) => chaveEstoqueCompartilhado(peca.modelo, peca.qualidade) === chave,
+    );
+    if (existente) return { duplicada: true as const, peca: null };
+
     const [p] = await tx
       .insert(pecasTable)
       .values({
@@ -620,8 +593,13 @@ router.post("/pecas", async (req, res): Promise<void> => {
         modelo: String(modelo),
       });
     }
-    return p;
+    return { duplicada: false as const, peca: p };
   });
+  if (resultado.duplicada) {
+    res.status(409).json({ error: "Já existe uma peça com esse modelo e qualidade neste setor." });
+    return;
+  }
+  const peca = resultado.peca!;
   res.status(201).json(peca);
 });
 
@@ -633,7 +611,22 @@ router.post("/pecas/twin", async (req, res): Promise<void> => {
   }
   try {
     const qtd = parseInt(quantidade) || 0;
-    const [cliente, lojista] = await db.transaction(async (tx) => {
+    const resultado = await db.transaction(async (tx) => {
+      const chave = chaveEstoqueCompartilhado(String(modelo), String(qualidade));
+      await tx.execute(sql`
+        SELECT pg_advisory_xact_lock(hashtext('peca_identidade'), hashtext(${chave}))
+      `);
+      const existentes = await tx
+        .select({
+          modelo: pecasTable.modelo,
+          qualidade: pecasTable.qualidade,
+        })
+        .from(pecasTable)
+        .where(sql`${pecasTable.setor} IN ('cliente', 'lojista')`);
+      if (existentes.some((peca) => chaveEstoqueCompartilhado(peca.modelo, peca.qualidade) === chave)) {
+        return { duplicada: true as const, cliente: null, lojista: null };
+      }
+
       const [c] = await tx.insert(pecasTable).values({
         modelo: String(modelo),
         qualidade: String(qualidade),
@@ -665,9 +658,13 @@ router.post("/pecas/twin", async (req, res): Promise<void> => {
           modelo: String(modelo),
         });
       }
-      return [c, l];
+      return { duplicada: false as const, cliente: c, lojista: l };
     });
-    res.status(201).json({ cliente, lojista });
+    if (resultado.duplicada) {
+      res.status(409).json({ error: "Já existe uma peça com esse modelo e qualidade. Confira o estoque antes de cadastrar." });
+      return;
+    }
+    res.status(201).json({ cliente: resultado.cliente, lojista: resultado.lojista });
   } catch (err) {
     req.log.error({ err }, "twin create failed");
     res.status(500).json({ error: "Falha ao criar peças (nada foi salvo)" });

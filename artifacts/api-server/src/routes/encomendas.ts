@@ -7,6 +7,7 @@ import {
   pecasTable,
   caixaTable,
 } from "@workspace/db";
+import { adicionarAoEstoqueCompartilhado } from "./estoque-compartilhado.js";
 
 const router: IRouter = Router();
 
@@ -41,56 +42,6 @@ async function lockEncomenda(tx: Tx, id: number): Promise<void> {
   await tx.execute(sql`
     SELECT pg_advisory_xact_lock(hashtext('encomenda_row'), ${id})
   `);
-}
-
-// Soma `qtd` no estoque de um setor (cliente/lojista). Se já existir a peça
-// (mesmo modelo ignorando maiúsc./espaços + qualidade + setor), incrementa; se
-// não, cria. Mesma regra do cadastro/importação de peças (par cliente+lojista).
-async function upsertEstoque(
-  tx: Tx,
-  setor: "cliente" | "lojista",
-  modelo: string,
-  qualidade: string,
-  valor: string,
-  valorCusto: string,
-  qtd: number,
-): Promise<void> {
-  if (qtd <= 0) return;
-  const estoqueKey = [
-    setor,
-    modelo.trim().toLowerCase().replace(/\s+/g, " "),
-    qualidade.trim().toLowerCase().replace(/\s+/g, " "),
-  ].join("|");
-  await tx.execute(sql`
-    SELECT pg_advisory_xact_lock(hashtext('estoque_item'), hashtext(${estoqueKey}))
-  `);
-  const [existente] = await tx
-    .select()
-    .from(pecasTable)
-    .where(
-      and(
-        sql`lower(trim(${pecasTable.modelo})) = ${modelo.toLowerCase().trim()}`,
-        eq(pecasTable.qualidade, qualidade),
-        eq(pecasTable.setor, setor),
-      ),
-    )
-    .orderBy(pecasTable.id)
-    .limit(1);
-  if (existente) {
-    await tx
-      .update(pecasTable)
-      .set({ quantidade: sql`${pecasTable.quantidade} + ${qtd}` })
-      .where(eq(pecasTable.id, existente.id));
-    return;
-  }
-  await tx.insert(pecasTable).values({
-    modelo,
-    qualidade,
-    valor,
-    valorCusto,
-    quantidade: qtd,
-    setor,
-  });
 }
 
 // Deriva o status de um item a partir da quantidade recebida.
@@ -330,24 +281,14 @@ router.post("/encomendas/:id/receber", async (req, res): Promise<void> => {
             }),
           })
           .where(eq(encomendaItensTable.id, item.id));
-        await upsertEstoque(
-          tx,
-          "cliente",
-          item.modelo,
-          item.qualidade,
-          item.valorCliente,
-          item.valorCusto,
-          add,
-        );
-        await upsertEstoque(
-          tx,
-          "lojista",
-          item.modelo,
-          item.qualidade,
-          item.valorLojista,
-          item.valorCusto,
-          add,
-        );
+        await adicionarAoEstoqueCompartilhado(tx, {
+          modelo: item.modelo,
+          qualidade: item.qualidade,
+          valorCliente: item.valorCliente,
+          valorLojista: item.valorLojista,
+          valorCusto: item.valorCusto,
+          quantidade: add,
+        });
         recebeuAlgo = true;
       }
 

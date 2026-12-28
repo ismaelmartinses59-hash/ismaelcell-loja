@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chaveEstoqueCompartilhado, mesmaPecaCompartilhada } from "./estoque-compartilhado.js";
+import {
+  calcularQuantidadeAposEntrada,
+  chaveEstoqueCompartilhado,
+  mesmaPecaCompartilhada,
+} from "./estoque-compartilhado.js";
 
 test("compartilha estoque quando modelo igual só muda caixa, acento ou pontuação", () => {
   assert.equal(
@@ -31,4 +35,13 @@ test("preserva a ordem das palavras ao identificar o mesmo estoque", () => {
     ),
     false,
   );
+});
+
+test("receber duas unidades soma às existentes e cria o gêmeo com o total correto", () => {
+  assert.equal(calcularQuantidadeAposEntrada([1], 2), 3);
+  assert.equal(calcularQuantidadeAposEntrada([], 2), 2);
+});
+
+test("não soma registros duplicados antigos entre si ao registrar uma chegada", () => {
+  assert.equal(calcularQuantidadeAposEntrada([1, 2], 2), 4);
 });

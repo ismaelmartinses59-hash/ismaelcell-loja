@@ -21,7 +21,18 @@ function apiFetch(path: string, opts?: RequestInit) {
     ...opts,
     headers: { "Content-Type": "application/json", ...(opts?.headers ?? {}) },
   }).then((r) => {
-    if (!r.ok) throw new Error(`Erro ${r.status}`);
+    if (!r.ok) {
+      let message = `Erro ${r.status}`;
+      return r.json()
+        .then((body) => {
+          message = body?.error ?? body?.message ?? message;
+          throw new Error(message);
+        })
+        .catch((error) => {
+          if (error instanceof Error && error.message !== `Erro ${r.status}`) throw error;
+          throw new Error(message);
+        });
+    }
     if (r.status === 204) return null;
     return r.json();
   });
@@ -133,7 +144,12 @@ export function EncomendasTab({ open }: { open: boolean }) {
       setRecebimentos({});
       toast({ title: "Chegada confirmada!", description: "Estoque atualizado e saída lançada no caixa." });
     },
-    onError: () => toast({ title: "Erro ao confirmar chegada", variant: "destructive" }),
+    onError: (error) =>
+      toast({
+        title: "Erro ao confirmar chegada",
+        description: error instanceof Error ? error.message : undefined,
+        variant: "destructive",
+      }),
   });
 
   const cancelarMutation = useMutation({
@@ -171,7 +187,12 @@ export function EncomendasTab({ open }: { open: boolean }) {
       setSlaState(null);
       toast({ title: "Chegada parcial confirmada", description: `1 unidade entrou no estoque. Restante cancelado — reembolso em ${v.reembolsoForma}.` });
     },
-    onError: () => toast({ title: "Erro ao registrar chegada parcial", variant: "destructive" }),
+    onError: (error) =>
+      toast({
+        title: "Erro ao registrar chegada parcial",
+        description: error instanceof Error ? error.message : undefined,
+        variant: "destructive",
+      }),
   });
 
   // "Sla": quando faltante = 1, só registra 1 (item fica totalmente recebido, sem reembolso).
@@ -190,7 +211,12 @@ export function EncomendasTab({ open }: { open: boolean }) {
       setSlaState(null);
       toast({ title: "Chegou! ✅", description: "1 unidade entrou no estoque." });
     },
-    onError: () => toast({ title: "Erro ao confirmar chegada", variant: "destructive" }),
+    onError: (error) =>
+      toast({
+        title: "Erro ao confirmar chegada",
+        description: error instanceof Error ? error.message : undefined,
+        variant: "destructive",
+      }),
   });
 
   const deleteMutation = useMutation({
