@@ -1557,7 +1557,16 @@ function ImportarNotaDialog({ open, itensIniciais, pecasExistentes, pecasExisten
         };
         const next = r.correcaoManual && r.correcaoPecaId
           ? dadosAtualizados
-          : comSugestaoCorrecao(dadosAtualizados);
+          : patch.modelo !== undefined || patch.qualidade !== undefined
+            ? {
+                ...dadosAtualizados,
+                correcaoPecaId: undefined,
+                correcaoGemeaId: undefined,
+                correcaoModeloAntigo: undefined,
+                aplicarCorrecao: undefined,
+                correcaoManual: false,
+              }
+            : comSugestaoCorrecao(dadosAtualizados);
         next.vinculoAutoProcessado = true;
         const pecaSelecionada = pecasExistentes.find((peca) => peca.id === next.correcaoPecaId);
         if (
@@ -1673,7 +1682,12 @@ function ImportarNotaDialog({ open, itensIniciais, pecasExistentes, pecasExisten
                        ref={(el) => { modeloRefs.current[i] = el; }}
                       value={r.modelo}
                       onChange={(e) => updateComPreco(i, { modelo: e.target.value })}
-                      onFocus={() => setFocusIdx(i)}
+                      data-testid={`input-modelo-importado-${i}`}
+                      onFocus={() => {
+                        setFocusIdx(i);
+                        // Preserve the name while the user edits it, even if stock lookup finishes late.
+                        update(i, { vinculoEditadoPeloUsuario: true });
+                      }}
                       onBlur={() => setTimeout(() => setFocusIdx((c) => (c === i ? null : c)), 150)}
                       autoComplete="off"
                       className="h-9"
