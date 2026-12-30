@@ -2091,7 +2091,8 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
   const [valorDesconto, setValorDesconto] = useState("");
   const [fiadoNome, setFiadoNome] = useState("");
   const [fiadoTipo, setFiadoTipo] = useState<"cliente" | "lojista">("cliente");
-  const [fiadoStep, setFiadoStep] = useState<"choose" | "parcial" | "cartao" | "credito" | "avista" | "misto" | "uso_proprio">("choose");
+  const [fiadoStep, setFiadoStep] = useState<"choose" | "fiado" | "parcial" | "cartao" | "credito" | "avista" | "misto" | "uso_proprio">("choose");
+  const [fiadoVoltarStep, setFiadoVoltarStep] = useState<"choose" | "parcial">("choose");
   const [parcialValorPago, setParcialValorPago] = useState("");
   const [parcialQuitacaoComDesconto, setParcialQuitacaoComDesconto] = useState(false);
   const [parcialDataPrevista, setParcialDataPrevista] = useState("");
@@ -2938,6 +2939,98 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
   const contasSugeridasFiado = contasFiadoCorrespondentes
     .filter((c) => normNome(c.conta.nome) !== fiadoNomeNorm)
     .slice(0, 5);
+  const trocarTipoVenda = (tipo: "cliente" | "lojista") => {
+    setFiadoTipo(tipo);
+    const lista = tipo === "cliente" ? pecasClienteAll : pecasLojistaAll;
+    const correspondente = lista
+      .filter((peca) =>
+        peca.modelo.trim().toLowerCase() === venderDialogPeca?.modelo.trim().toLowerCase()
+        && peca.qualidade.trim().toLowerCase() === venderDialogPeca?.qualidade.trim().toLowerCase()
+      )
+      .sort((a, b) => b.id - a.id)[0];
+    if (correspondente) {
+      setVenderDialogPeca(correspondente);
+      if (fiadoStep === "parcial") {
+        setParcialValorPago(correspondente.valor);
+        setParcialSplits([]);
+      }
+    }
+  };
+  const fiadoPrecoKey = venderDialogPeca
+    ? `${venderDialogPeca.modelo.toLowerCase().trim()}|${venderDialogPeca.qualidade}`
+    : "";
+  const fiadoPrecos = precosExistentes[fiadoPrecoKey];
+  const renderTipoVendaButtons = () => (
+    <div className="flex gap-1 mt-1 mb-2">
+        <button
+          type="button"
+          data-testid="button-fiado-tipo-cliente"
+          onClick={() => trocarTipoVenda("cliente")}
+          className={`flex-1 h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 ${fiadoTipo === "cliente" ? "bg-purple-600 text-white" : "bg-gray-100 text-gray-600"}`}
+        >
+          <User className="w-3.5 h-3.5" /> Cliente
+          {fiadoPrecos?.cliente
+            ? ` · ${formatMoney(fiadoPrecos.cliente)}`
+            : ""}
+        </button>
+        <button
+          type="button"
+          data-testid="button-fiado-tipo-lojista"
+          onClick={() => trocarTipoVenda("lojista")}
+          className={`flex-1 h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 ${fiadoTipo === "lojista" ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-600"}`}
+        >
+          <Store className="w-3.5 h-3.5" /> Lojista
+          {fiadoPrecos?.lojista
+            ? ` · ${formatMoney(fiadoPrecos.lojista)}`
+            : ""}
+        </button>
+    </div>
+  );
+  const renderFiadoDevedor = (label: string) => (
+    <div>
+      <label className="text-xs font-semibold text-muted-foreground">{label}</label>
+      {renderTipoVendaButtons()}
+      <Input
+        data-testid="input-fiado-devedor"
+        placeholder="Nome do cliente ou lojista"
+        value={fiadoNome}
+        onChange={(e) => setFiadoNome(e.target.value)}
+        list="fiado-nomes"
+        className="h-10"
+      />
+      <datalist id="fiado-nomes">
+        {[...new Set(contas.filter((conta) => conta.conta.closedAt === null && conta.saldo > 0).map((conta) => conta.conta.nome))].map((nome) => (
+          <option key={nome} value={nome} />
+        ))}
+      </datalist>
+      {contaExataFiado && (
+        <button
+          type="button"
+          data-testid="button-usar-conta-fiado-exata"
+          onClick={() => { setFiadoNome(contaExataFiado.conta.nome); setFiadoTipo(contaExataFiado.conta.tipo === "lojista" ? "lojista" : "cliente"); }}
+          className="mt-1.5 w-full text-left rounded-lg bg-green-50 border border-green-300 px-2.5 py-2 text-[11px] text-green-900 hover:bg-green-100"
+        >
+          Usar conta de <b>{contaExataFiado.conta.nome}</b> · saldo atual {fmtBRL(contaExataFiado.saldo)}. O valor será somado a essa conta.
+        </button>
+      )}
+      {contasSugeridasFiado.map((conta) => (
+        <button
+          type="button"
+          key={conta.conta.id}
+          data-testid={`button-usar-conta-fiado-${conta.conta.id}`}
+          onClick={() => { setFiadoNome(conta.conta.nome); setFiadoTipo(conta.conta.tipo === "lojista" ? "lojista" : "cliente"); }}
+          className="mt-1.5 w-full text-left rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-2 text-[11px] text-amber-900 hover:bg-amber-100"
+        >
+          Usar <b>{conta.conta.nome}</b> — já deve {fmtBRL(conta.saldo)}. Toque para juntar nesta conta.
+        </button>
+      ))}
+      {!contaExataFiado && contasSugeridasFiado.length === 0 && (
+        <div className="text-[10px] text-muted-foreground mt-1">
+          Ao confirmar, uma conta aberta com esse nome e tipo receberá o lançamento; se não existir, criarei uma nova.
+        </div>
+      )}
+    </div>
+  );
   // Compartilhar extrato de débito como IMAGEM (cartão Ismael Cell, gerado dinamicamente)
   const handleShareExtrato = useCallback(async (c: ContaResumo) => {
     setGeneratingShare(true);
@@ -4736,6 +4829,22 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                     className="h-16 flex flex-col items-center justify-center bg-orange-500 hover:bg-orange-600 text-white gap-0.5"
                     disabled={venderMutation.isPending}
                     onClick={() => {
+                      setFiadoNome("");
+                      setFiadoTipo(setor === "lojista" ? "lojista" : "cliente");
+                      setParcialDataPrevista("");
+                      setParcialQuitacaoComDesconto(false);
+                      setFiadoVoltarStep("choose");
+                      setFiadoStep("fiado");
+                    }}
+                  >
+                    <HandCoins className="w-5 h-5" />
+                    <span className="font-bold text-xs">FIADO</span>
+                    <span className="text-[10px]">lançar em A Receber</span>
+                  </Button>
+                  <Button
+                    className="h-16 flex flex-col items-center justify-center bg-violet-600 hover:bg-violet-700 text-white gap-0.5"
+                    disabled={venderMutation.isPending}
+                    onClick={() => {
                       setParcialValorPago("");
                       setParcialDataPrevista("");
                       setParcialMisto(false);
@@ -4748,7 +4857,8 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                     }}
                   >
                     <HandCoins className="w-5 h-5" />
-                     <span className="font-bold text-xs">FIADO / PARCIAL</span>
+                    <span className="font-bold text-xs">PARCIAL</span>
+                    <span className="text-[10px]">parte paga, parte a receber</span>
                   </Button>
                   <Button
                     className="h-16 flex flex-col items-center justify-center bg-violet-600 hover:bg-violet-700 text-white gap-0.5"
@@ -4949,6 +5059,57 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                 );
               })()}
 
+              {fiadoStep === "fiado" && venderDialogPeca && (
+                <div className="space-y-3 pt-1">
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1">
+                    <div className="font-bold text-amber-900">Fiado — lançar a venda em A Receber</div>
+                    <div className="text-xs text-amber-800">{venderDialogPeca.modelo} · {venderDialogPeca.qualidade}</div>
+                    <div className="flex items-center justify-between border-t border-amber-200 pt-2 text-sm">
+                      <span className="text-amber-800">Total que ficará pendente</span>
+                      <b className="text-amber-950">{formatMoney(venderDialogPeca.valor)}</b>
+                    </div>
+                    <div className="text-[11px] text-amber-800">Não haverá entrada no Caixa agora. O estoque será baixado e o débito ficará vinculado à pessoa.</div>
+                  </div>
+
+                  {renderFiadoDevedor("Quem ficará devendo?")}
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-muted-foreground">Data prevista para receber (opcional)</label>
+                    <Input
+                      data-testid="input-fiado-data-prevista"
+                      type="date"
+                      value={parcialDataPrevista}
+                      onChange={(e) => setParcialDataPrevista(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <Button
+                      variant="ghost"
+                      className="flex-1"
+                      onClick={() => setFiadoStep(fiadoVoltarStep)}
+                      disabled={venderMutation.isPending}
+                    >
+                      Voltar
+                    </Button>
+                    <Button
+                      data-testid="button-confirmar-fiado"
+                      className="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-bold"
+                      disabled={!fiadoNome.trim() || venderMutation.isPending}
+                      onClick={() => venderMutation.mutate({
+                        id: venderDialogPeca.id,
+                        fiado: true,
+                        nomeDevedor: contaExataFiado?.conta.nome ?? fiadoNome.trim(),
+                        tipoDevedor: fiadoTipo,
+                        dataPrevista: parcialDataPrevista,
+                      })}
+                    >
+                      {venderMutation.isPending ? "Salvando..." : "Confirmar fiado"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               {fiadoStep === "misto" && (() => {
                 const _vbM = venderDialogPeca.valor;
                 const _dnM = temDesconto ? parsePtBR(valorDesconto) : 0;
@@ -5049,30 +5210,11 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                 // Sem desconto, qualquer valor positivo pode ser o preço negociado.
                 // Assim, uma peça cadastrada por R$ 75 pode ser vendida por R$ 85.
                 // Quando o valor é menor que o preço, continua sendo venda parcial.
-                 const valorPagoVazio = parcialValorPago.trim() === "";
-                 const valorPagoZero = /^0+(?:[.,]0+)?$/.test(parcialValorPago.trim());
-                 const fiadoIntegral = !parcialQuitacaoComDesconto && temSaldo && (valorPagoVazio || valorPagoZero);
                  const valorValido = parcialQuitacaoComDesconto
                    ? pago > 0 && pago < total
-                   : fiadoIntegral || pago > 0;
+                    : pago > 0;
                 const mistoPronto = parcialSplits.length > 0 && Math.abs(splitTotal - pago) < 0.01;
                 const formaLabel = (f: string) => LABELS_FORMA[f as FormaPagamento] ?? f;
-                const trocarTipoVenda = (tipo: "cliente" | "lojista") => {
-                  setFiadoTipo(tipo);
-                  setFiadoNome("");
-                  const lista = tipo === "cliente" ? pecasClienteAll : pecasLojistaAll;
-                  const correspondente = lista
-                    .filter((p) =>
-                      p.modelo.trim().toLowerCase() === venderDialogPeca.modelo.trim().toLowerCase()
-                      && p.qualidade.trim().toLowerCase() === venderDialogPeca.qualidade.trim().toLowerCase()
-                    )
-                    .sort((a, b) => b.id - a.id)[0];
-                  if (correspondente) {
-                    setVenderDialogPeca(correspondente);
-                    setParcialValorPago(correspondente.valor);
-                    setParcialSplits([]);
-                  }
-                };
                 const adicionarSplit = () => {
                   const valor = parsePtBR(parcialSplitValor);
                   if (valor > 0 && valor <= pago - splitTotal + 0.01) {
@@ -5081,34 +5223,26 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                   }
                 };
                  const confirmar = () => venderMutation.mutate(
-                   fiadoIntegral
+                   parcialQuitacaoComDesconto || !temSaldo
                      ? {
                          id: venderDialogPeca.id,
-                         fiado: true,
+                         fiado: false,
+                         valorCustom: parcialQuitacaoComDesconto || pago >= total ? parcialValorPago : venderDialogPeca.valor,
+                         formaPagamento: parcialMisto ? undefined : parcialForma,
+                         pagamentoMisto: parcialMisto,
+                         splits: parcialMisto ? parcialSplits : undefined,
+                       }
+                     : {
+                         id: venderDialogPeca.id,
+                         parcial: true,
                          nomeDevedor: fiadoNome.trim(),
                          tipoDevedor: fiadoTipo,
+                         valorPago: parcialValorPago,
+                         formaPagamento: parcialMisto ? undefined : parcialForma,
+                         pagamentoMisto: parcialMisto,
+                         splits: parcialMisto ? parcialSplits : undefined,
                          dataPrevista: parcialDataPrevista,
-                       }
-                     : parcialQuitacaoComDesconto || !temSaldo
-                       ? {
-                           id: venderDialogPeca.id,
-                           fiado: false,
-                           valorCustom: parcialQuitacaoComDesconto || pago >= total ? parcialValorPago : venderDialogPeca.valor,
-                           formaPagamento: parcialMisto ? undefined : parcialForma,
-                           pagamentoMisto: parcialMisto,
-                           splits: parcialMisto ? parcialSplits : undefined,
-                         }
-                       : {
-                           id: venderDialogPeca.id,
-                           parcial: true,
-                           nomeDevedor: fiadoNome.trim(),
-                           tipoDevedor: fiadoTipo,
-                           valorPago: parcialValorPago,
-                           formaPagamento: parcialMisto ? undefined : parcialForma,
-                           pagamentoMisto: parcialMisto,
-                           splits: parcialMisto ? parcialSplits : undefined,
-                           dataPrevista: parcialDataPrevista,
-                         },
+                       },
                  );
                 return (
                 <div className="space-y-2.5 pt-1">
@@ -5117,6 +5251,22 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                     <div className="rounded-xl bg-amber-50 border border-amber-200 p-2 text-center"><div className="text-[10px] font-bold text-amber-700">A RECEBER</div><div className="font-bold text-amber-800">{formatMoney(String(Math.max(0, receber).toFixed(2)))}</div></div>
                   </div>
                   <div className="text-xs text-muted-foreground">Total da venda: <b className="text-foreground">{formatMoney(venderDialogPeca.valor)}</b></div>
+                  <Button
+                    type="button"
+                    data-testid="button-ir-para-fiado"
+                    variant="outline"
+                    className="w-full border-orange-300 bg-orange-50 text-orange-900 hover:bg-orange-100"
+                    disabled={venderMutation.isPending}
+                    onClick={() => {
+                      setFiadoNome("");
+                      setParcialDataPrevista("");
+                      setFiadoVoltarStep("parcial");
+                      setFiadoStep("fiado");
+                    }}
+                  >
+                    <HandCoins className="mr-2 h-4 w-4" />
+                    FIADO — lançar em A Receber
+                  </Button>
                   <label className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 cursor-pointer select-none text-sm text-amber-900">
                     <input
                       type="checkbox"
@@ -5132,7 +5282,7 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                   </label>
                   <Input
                     inputMode="decimal"
-                    placeholder={parcialQuitacaoComDesconto ? "Valor final da venda (ex.: 170,00)" : "Valor pago agora (R$) — vazio = fiado"}
+                    placeholder={parcialQuitacaoComDesconto ? "Valor final da venda (ex.: 170,00)" : "Valor pago agora (R$)"}
                     value={parcialValorPago}
                     onChange={(e) => { setParcialValorPago(e.target.value); setParcialSplits([]); }}
                   />
@@ -5141,66 +5291,28 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                       Desconto de <b>{formatMoney(String(desconto.toFixed(2)))}</b>. O cliente quita tudo por <b>{formatMoney(parcialValorPago)}</b> e não fica saldo no A Receber.
                     </div>
                   )}
-                  {pago === 0 && parcialValorPago.trim() && <div className="text-xs text-amber-700">Para valor zero, registre manualmente em A Receber.</div>}
+                  {pago === 0 && parcialValorPago.trim() && <div className="text-xs text-amber-700">Para lançar o valor total como débito, escolha a opção FIADO.</div>}
+                  {!parcialValorPago.trim() && <div className="text-xs text-amber-700">Para lançar sem receber agora, escolha a opção FIADO.</div>}
                    {!parcialQuitacaoComDesconto && pago > total && (
                      <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-blue-800">
                        Venda à vista por <b>{formatMoney(parcialValorPago)}</b>. Esse valor será salvo como o preço final, sem nome e sem data de recebimento.
                      </div>
                    )}
                   {!parcialQuitacaoComDesconto && <div>
-                    <label className="text-xs font-semibold text-muted-foreground">{temSaldo ? "Quem ficará devendo?" : "Preço da venda para"}</label>
-                    <div className="flex gap-1 mt-1 mb-2">
-                      <button type="button" onClick={() => trocarTipoVenda("cliente")} className={`flex-1 h-8 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 ${fiadoTipo === "cliente" ? "bg-purple-600 text-white" : "bg-gray-100 text-gray-600"}`}>
-                        <User className="w-3.5 h-3.5" /> Cliente {precosExistentes[`${venderDialogPeca.modelo.toLowerCase().trim()}|${venderDialogPeca.qualidade}`]?.cliente ? `· ${formatMoney(precosExistentes[`${venderDialogPeca.modelo.toLowerCase().trim()}|${venderDialogPeca.qualidade}`].cliente!)}` : ""}
-                      </button>
-                      <button type="button" onClick={() => trocarTipoVenda("lojista")} className={`flex-1 h-8 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 ${fiadoTipo === "lojista" ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-600"}`}>
-                        <Store className="w-3.5 h-3.5" /> Lojista {precosExistentes[`${venderDialogPeca.modelo.toLowerCase().trim()}|${venderDialogPeca.qualidade}`]?.lojista ? `· ${formatMoney(precosExistentes[`${venderDialogPeca.modelo.toLowerCase().trim()}|${venderDialogPeca.qualidade}`].lojista!)}` : ""}
-                      </button>
-                    </div>
-                    {temSaldo && <>
-                    <Input
-                      placeholder="Nome do cliente ou lojista"
-                      value={fiadoNome}
-                      onChange={(e) => setFiadoNome(e.target.value)}
-                      list="fiado-nomes"
-                      className="h-10"
-                    />
-                    <datalist id="fiado-nomes">
-                      {[...new Set(contas.filter((c) => c.conta.closedAt === null && c.saldo > 0).map((c) => c.conta.nome))].map((n) => (
-                        <option key={n} value={n} />
-                      ))}
-                    </datalist>
-                    {contaExataFiado && (
-                      <button
-                        type="button"
-                        onClick={() => { setFiadoNome(contaExataFiado.conta.nome); setFiadoTipo(contaExataFiado.conta.tipo === "lojista" ? "lojista" : "cliente"); }}
-                        className="w-full text-left rounded-lg bg-green-50 border border-green-300 px-2.5 py-2 text-[11px] text-green-900 hover:bg-green-100"
-                      >
-                        ✅ Usar conta de <b>{contaExataFiado.conta.nome}</b> (saldo atual {fmtBRL(contaExataFiado.saldo)}). Toque para confirmar.
-                      </button>
-                    )}
-                    {contasSugeridasFiado.map((conta) => (
-                      <button
-                        key={conta.conta.id}
-                        type="button"
-                        onClick={() => { setFiadoNome(conta.conta.nome); setFiadoTipo(conta.conta.tipo === "lojista" ? "lojista" : "cliente"); }}
-                        className="mt-1.5 w-full text-left rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-2 text-[11px] text-amber-900 hover:bg-amber-100"
-                      >
-                        💡 Usar <b>{conta.conta.nome}</b> — já deve {fmtBRL(conta.saldo)}. Toque para juntar nesta conta.
-                      </button>
-                    ))}
-                    {!contaExataFiado && contasSugeridasFiado.length === 0 && (
-                      <div className="text-[10px] text-muted-foreground mt-1">
-                        Se já existe uma conta aberta com esse nome, a peça vai entrar nela.
-                      </div>
-                    )}
-                    </>}
-                  </div>}
+                     {temSaldo
+                       ? renderFiadoDevedor("Quem ficará devendo?")
+                       : (
+                         <>
+                           <label className="text-xs font-semibold text-muted-foreground">Preço da venda para</label>
+                           {renderTipoVendaButtons()}
+                         </>
+                       )}
+                   </div>}
                   {!parcialQuitacaoComDesconto && temSaldo && <div className="space-y-1">
                     <label className="text-xs font-semibold text-muted-foreground">Data prevista para receber (opcional)</label>
                     <Input type="date" value={parcialDataPrevista} onChange={(e) => setParcialDataPrevista(e.target.value)} />
                   </div>}
-                  {!fiadoIntegral && <>
+                   <>
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-muted-foreground">Forma de pagamento</span>
                     <button type="button" className="text-xs font-semibold text-violet-700" onClick={() => { setParcialMisto(!parcialMisto); setParcialSplits([]); }}>{parcialMisto ? "Usar uma forma" : "Pagamento misto"}</button>
@@ -5217,7 +5329,7 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                       <div className="flex gap-1"><Input className="h-8 text-xs" inputMode="decimal" placeholder="Valor do split" value={parcialSplitValor} onChange={(e) => setParcialSplitValor(e.target.value)} /><Button size="sm" className="h-8" onClick={adicionarSplit} disabled={!valorValido}><Plus className="w-3 h-3" /></Button></div>
                     </div>
                   )}
-                  </>}
+                   </>
                   <div className="flex gap-2 pt-1">
                     <Button
                       variant="ghost"
@@ -5232,7 +5344,7 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                       disabled={(!parcialQuitacaoComDesconto && temSaldo && !fiadoNome.trim()) || !valorValido || (parcialMisto && !mistoPronto) || venderMutation.isPending}
                       onClick={confirmar}
                     >
-                      {venderMutation.isPending ? "..." : parcialQuitacaoComDesconto ? "Confirmar com desconto" : fiadoIntegral ? "Confirmar fiado" : temSaldo ? "Confirmar parcial" : "Confirmar venda"}
+                      {venderMutation.isPending ? "..." : parcialQuitacaoComDesconto ? "Confirmar com desconto" : temSaldo ? "Confirmar parcial" : "Confirmar venda"}
                     </Button>
                   </div>
                 </div>
