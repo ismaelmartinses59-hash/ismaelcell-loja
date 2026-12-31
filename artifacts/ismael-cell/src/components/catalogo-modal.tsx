@@ -2153,6 +2153,7 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
 
   // Peças state
   const [search, setSearch] = useState("");
+  const [showZeroStock, setShowZeroStock] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -3145,6 +3146,12 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
   }, [sharePreview]);
 
   const lowStock = pecas.filter((p) => p.quantidade <= 1);
+  const zeroStock = pecas.filter((p) => p.quantidade === 0);
+  const pecasDaLista = search.trim()
+    ? pecas
+    : showZeroStock
+      ? zeroStock
+      : lowStock;
   const sharedImportElapsedLabel = `${Math.floor(sharedImportElapsedSeconds / 60)}:${String(sharedImportElapsedSeconds % 60).padStart(2, "0")}`;
   const sharedImportProgress = sharedImportComplete
     ? 100
@@ -3351,19 +3358,46 @@ export function CatalogoModal({ open, onClose, setor, initialTab, soloTab, share
                     }
                   />
                 )}
-                {!search.trim() && lowStock.length === 0 && (
+                {!search.trim() && !showZeroStock && lowStock.length === 0 && (
                 <div className="text-center py-12 text-muted-foreground text-sm">
                   <Search className="w-8 h-8 mx-auto mb-3 opacity-30" />
                   <p className="font-medium">Digite para pesquisar</p>
                   <p className="text-xs mt-1 opacity-70">Ex: "Tela A03", "Bateria S21"...</p>
                 </div>
               )}
-              {!search.trim() && lowStock.length > 0 && (
-                <div className="text-xs font-semibold text-amber-700 uppercase tracking-wide px-1 pt-1">Estoque baixo — comprar</div>
+              {!search.trim() && (
+                <div className="flex flex-wrap items-center gap-2 px-1 pt-1">
+                  <button
+                    type="button"
+                    aria-pressed={!showZeroStock}
+                    disabled={showAdd || editingId !== null || deletingId !== null}
+                    onClick={() => setShowZeroStock(false)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold uppercase tracking-wide transition-colors disabled:opacity-50 ${!showZeroStock ? "border-amber-200 bg-amber-50 text-amber-700" : "border-transparent text-amber-700 hover:bg-amber-50"}`}
+                  >
+                    Estoque baixo — comprar
+                    <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] leading-none">{lowStock.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={showZeroStock}
+                    disabled={showAdd || editingId !== null || deletingId !== null}
+                    onClick={() => { setShowZeroStock(true); setExpandedId(null); }}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold uppercase tracking-wide transition-colors disabled:opacity-50 ${showZeroStock ? "border-blue-200 bg-blue-50 text-blue-700" : "border-transparent text-blue-700 hover:bg-blue-50"}`}
+                  >
+                    Estoque zero
+                    <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] leading-none">{zeroStock.length}</span>
+                  </button>
+                </div>
               )}
               {search.trim() && pecasLoading && <div className="text-center py-8 text-muted-foreground text-sm">Carregando...</div>}
               {search.trim() && !pecasLoading && pecas.length === 0 && <div className="text-center py-10 text-muted-foreground text-sm">Nenhuma peça encontrada para "<strong>{search}</strong>".</div>}
-              {ordenarPorEstoque(search.trim() ? pecas : lowStock).map((peca) => (
+              {!search.trim() && showZeroStock && zeroStock.length === 0 && (
+                <div className="text-center py-10 text-muted-foreground text-sm">
+                  <Package className="w-8 h-8 mx-auto mb-3 opacity-30" />
+                  <p className="font-medium">Nenhuma peça com estoque zero</p>
+                </div>
+              )}
+              {ordenarPorEstoque(pecasDaLista).map((peca) => (
                 <div key={peca.id}>
                   {editingId === peca.id ? (
                     <PecaForm initial={peca} existentes={[...pecasClienteAll, ...pecasLojistaAll]} qualidadesPersonalizadas={qualidadesPersonalizadas} onSave={(data) => editMutation.mutate({ id: peca.id, data })} onCancel={() => setEditingId(null)} loading={editMutation.isPending} />
